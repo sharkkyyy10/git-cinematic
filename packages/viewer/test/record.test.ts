@@ -79,3 +79,30 @@ describe("Recorder", () => {
     expect(recordingName("///")).toBe("git-cinematic-city.webm");
   });
 });
+
+describe("Recorder soundtrack", () => {
+  it("adds the audio tracks and switches to an opus codec when a soundtrack is on", () => {
+    const { FakeRecorder, instances } = mockMediaRecorder(["video/webm;codecs=vp9", "video/webm;codecs=vp9,opus"]);
+    const added: unknown[] = [];
+    const stream = { addTrack: (t: unknown) => added.push(t) } as unknown as MediaStream;
+    const track = { kind: "audio" };
+    const rec = new Recorder(
+      { captureStream: () => stream },
+      {
+        MediaRecorder: FakeRecorder,
+        download: () => {},
+        audio: () => ({ getAudioTracks: () => [track] }) as unknown as MediaStream,
+      },
+    );
+    rec.start();
+    expect(added).toEqual([track]);
+    expect(instances[0]?.options?.mimeType).toBe("video/webm;codecs=vp9,opus");
+  });
+
+  it("records video only when the soundtrack is off", () => {
+    const { FakeRecorder, instances } = mockMediaRecorder(["video/webm;codecs=vp9", "video/webm;codecs=vp9,opus"]);
+    const rec = new Recorder(canvas(), { MediaRecorder: FakeRecorder, download: () => {}, audio: () => null });
+    rec.start();
+    expect(instances[0]?.options?.mimeType).toBe("video/webm;codecs=vp9");
+  });
+});

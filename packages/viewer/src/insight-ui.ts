@@ -100,7 +100,7 @@ export function installInsights(app: App): void {
     if (!app.city) return;
     if (e.key === "?") toggleDrawer("guide");
     else if (e.key === "i" || e.key === "I") toggleDrawer("insights");
-    else if (/^[1-6]$/.test(e.key)) {
+    else if (/^[1-7]$/.test(e.key)) {
       const ids = ["cinematic", ...LENSES.map((l) => l.id)] as View[];
       setView(ids[Number(e.key) - 1] as View);
     } else return;
@@ -363,7 +363,7 @@ export function installInsights(app: App): void {
       el("h3", { text: "Lenses" }),
       el("p", {
         class: "muted",
-        text: "Press 1–6 or use the bar on the left. A lens recolours every building to answer one question, from slate (low) through teal and amber to red (high). Grey buildings score zero.",
+        text: "Press 1–7 or use the bar on the left. A lens recolours every building to answer one question, from slate (low) through teal and amber to red (high). Grey buildings score zero.",
       }),
     );
     for (const l of LENSES) {
@@ -394,7 +394,8 @@ export function installInsights(app: App): void {
           ["W A S D", "fly; Q E to turn, Shift to go faster"],
           ["/", "search for a file"],
           ["T", "tour the top hotspots"],
-          ["1–6", "switch lens"],
+          ["L", "listen: hear the history as music"],
+          ["1–7", "switch lens"],
           ["I  ?", "insights, this guide"],
           ["Esc", "clear a highlight, close panels"],
         ].flatMap(([k, d]) => [el("dt", {}, [el("kbd", { text: k as string })]), el("dd", { text: d as string })]),

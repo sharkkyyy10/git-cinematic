@@ -1,6 +1,7 @@
 // Canvas recording with MediaRecorder: VP9 WebM, falling back to VP8, then plain WebM.
 
 export const MIME_CANDIDATES = ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"];
+export const AUDIO_MIME_CANDIDATES = ["video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"];
 
 export interface MediaRecorderLike {
   start(timeslice?: number): void;
@@ -19,10 +20,12 @@ export interface MediaRecorderCtor {
 export interface RecorderEnv {
   MediaRecorder: MediaRecorderCtor | undefined;
   download(blob: Blob, filename: string): void;
+  /** Optional soundtrack to mix into the video, read when recording starts. */
+  audio?: () => MediaStream | null;
 }
 
-export function pickMimeType(mr: MediaRecorderCtor): string | null {
-  return MIME_CANDIDATES.find((t) => mr.isTypeSupported(t)) ?? null;
+export function pickMimeType(mr: MediaRecorderCtor, withAudio = false): string | null {
+  return (withAudio ? AUDIO_MIME_CANDIDATES : MIME_CANDIDATES).find((t) => mr.isTypeSupported(t)) ?? null;
 }
 
 export function recordingName(repo: string): string {
@@ -60,7 +63,10 @@ export class Recorder {
     if (this.recorder) return;
     const Ctor = this.env.MediaRecorder as MediaRecorderCtor;
     const stream = this.canvas.captureStream(60);
-    const rec = new Ctor(stream, { mimeType: this.mimeType, videoBitsPerSecond: 12_000_000 });
+    const audio = this.env.audio?.()?.getAudioTracks() ?? [];
+    const audioMime = audio.length ? pickMimeType(Ctor, true) : null;
+    if (audioMime) for (const track of audio) stream.addTrack(track);
+    const rec = new Ctor(stream, { mimeType: audioMime ?? this.mimeType, videoBitsPerSecond: 12_000_000 });
     this.chunks = [];
     this.done = new Promise<Blob>((resolve, reject) => {
       rec.ondataavailable = (e) => {

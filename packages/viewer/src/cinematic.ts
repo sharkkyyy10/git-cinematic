@@ -2,6 +2,7 @@ import { ERA_KIND_NAMES } from "@git-cinematic/core/format";
 import type { App } from "./app.js";
 import { browserDownload, type MediaRecorderCtor, Recorder } from "./record.js";
 import { searchPaths } from "./search.js";
+import { Sonifier } from "./sound.js";
 import { Tour } from "./tour.js";
 import { el, fmtDate, showToast } from "./ui.js";
 
@@ -11,6 +12,31 @@ const TITLE_CARD_MS = 2500;
 export function installCinematic(app: App): void {
   const s = app.shell;
   const tour = new Tour(app);
+  const sound = new Sonifier(app);
+  const listenButton = el("button", {
+    type: "button",
+    text: "Listen",
+    title: "Hear the history: pitch is change, hits are bug fixes (L)",
+    "aria-pressed": "false",
+    "data-testid": "listen",
+  });
+  s.recordButton.before(listenButton);
+  const toggleSound = async () => {
+    const on = await sound.toggle();
+    listenButton.setAttribute("aria-pressed", String(on));
+    listenButton.textContent = on ? "Listening" : "Listen";
+    if (on && app.timeline && !app.timeline.playing) app.timeline.play();
+    showToast(s, on ? "Sound on: press Space to replay the history" : "Sound off");
+  };
+  listenButton.addEventListener("click", () => void toggleSound());
+  window.addEventListener("keydown", (e) => {
+    const t = e.target as HTMLElement | null;
+    if (t?.closest("input, select, textarea, [contenteditable]") || e.ctrlKey || e.metaKey || e.altKey) return;
+    if ((e.key === "l" || e.key === "L") && app.city) {
+      e.preventDefault();
+      void toggleSound();
+    }
+  });
   let recorder: Recorder | null = null;
   let cardTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -176,6 +202,7 @@ export function installCinematic(app: App): void {
       recorder = new Recorder(s.canvas, {
         MediaRecorder: (window as unknown as { MediaRecorder?: MediaRecorderCtor }).MediaRecorder,
         download: browserDownload,
+        audio: () => sound.stream(),
       });
     } catch (e) {
       showToast(s, e instanceof Error ? e.message : "Recording is not supported");

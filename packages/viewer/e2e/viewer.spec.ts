@@ -200,3 +200,24 @@ test("the report downloads as Markdown", async ({ page }) => {
   expect(text).toMatch(/## Health: \d+\/100 \(grade [A-E]\)/);
   expect(text).toContain("## Findings");
 });
+
+test("the forecast lens shows what is likely to catch fire next", async ({ page }) => {
+  await openDemo(page);
+  const cinematic = await page.evaluate(() => window.__gc.fingerprint());
+  await page.keyboard.press("7");
+  await expect(page.locator(".lensbar [aria-pressed=true]")).toHaveText("Forecast");
+  await expect(page.locator(".legend")).toContainText("fire expected");
+  expect(await page.evaluate(() => window.__gc.fingerprint())).not.toBe(cinematic);
+});
+
+test("Listen turns the history into sound without errors", async ({ page }) => {
+  const errors = collectErrors(page);
+  await openDemo(page);
+  const listen = page.getByTestId("listen");
+  await listen.click();
+  await expect(listen).toHaveAttribute("aria-pressed", "true");
+  await expect(listen).toHaveText("Listening");
+  await page.keyboard.press("l");
+  await expect(listen).toHaveAttribute("aria-pressed", "false");
+  expect(errors).toEqual([]);
+});
