@@ -63,7 +63,15 @@ Git-Cinematic is not only a film. Every city comes with an analysis of the codeb
   dormant giants (large files nobody has touched in a long time). Click a file to fly to it, or
   light up every match on the map.
 - **Lenses** that recolour the whole city to answer one question at a time: **Risk**, **Bugs**,
-  **Silos**, **Coupling** and **Age**. Press <kbd>1</kbd> to <kbd>6</kbd>.
+  **Silos**, **Coupling**, **Age** and **Forecast**. Press <kbd>1</kbd> to <kbd>7</kbd>.
+- **A fire forecast**: files whose bug fixes are speeding up, flagged before they burn. It grades
+  itself on the repository's own past: it makes the same forecast from a few time steps back and
+  counts how many came true, against how often a random calm file caught fire. On one real repository
+  it was right 7 times out of 22, 7.8× better than chance. Short histories get no score rather than a
+  made-up one.
+- **Listen** (<kbd>L</kbd>): the history as music. Every time step is a note, pitch is how much
+  code changed, bug fixes are percussion, and each era plays in its own scale, so a fix wave sounds
+  different from an expansion. Videos recorded while listening carry the soundtrack.
 - **A guide** (<kbd>?</kbd>) that explains every colour, with live counts and a button to show
   the matching buildings.
 - **A Markdown report** to hand to your team or a client: **Download report** in the viewer, or
@@ -152,9 +160,10 @@ times rank-percentile of lines.
 | <kbd>Space</kbd> | Play or pause the replay |
 | <kbd>←</kbd> / <kbd>→</kbd> | Step one time bucket |
 | <kbd>/</kbd> | Search files (fuzzy); <kbd>Enter</kbd> flies to the match |
-| <kbd>1</kbd>–<kbd>6</kbd> | Cinematic, Risk, Bugs, Silos, Coupling and Age lenses |
+| <kbd>1</kbd>–<kbd>7</kbd> | Cinematic, Risk, Bugs, Silos, Coupling, Age and Forecast lenses |
 | <kbd>I</kbd> / <kbd>?</kbd> | Insights (health and findings) / the colour guide |
 | <kbd>T</kbd> | Camera tour of the top five hotspots |
+| <kbd>L</kbd> / **Listen** | Hear the history: each time step is a note, pitch is how much changed, hits are bug fixes, each era has its own scale. Recordings made while listening include the soundtrack |
 | <kbd>Esc</kbd> | Clear a highlight; close the panel, the search or the tour |
 | <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> | Fly over the city (hold <kbd>Shift</kbd> to go faster) |
 | <kbd>Q</kbd> / <kbd>E</kbd> | Turn left or right |
@@ -221,6 +230,9 @@ git-cinematic --version | --help
 - A city file contains file paths, author display names, commit counts and scores. It never contains
   file contents, commit messages or email addresses.
 - `view` listens on `127.0.0.1` only.
+- City files are untrusted input. The decoder checks every count, size, string and coordinate, and
+  a fuzz test feeds it 3,000 corrupted files on every build: each one is either rejected cleanly or
+  decodes to data that is safe to draw.
 - The hosted viewer is a static site. It loads a city only from this site, from an `https://` URL
   you give it, or from a file you open, which never leaves your browser.
 
