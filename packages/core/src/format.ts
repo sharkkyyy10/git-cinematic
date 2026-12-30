@@ -224,6 +224,9 @@ export function decodeCity(bytes: Uint8Array): City {
       authors: v.getUint16(o + 36, true),
       flags: v.getUint16(o + 38, true),
     };
+    checkBox(files[i] as CityFile, "file");
+    const c = (files[i] as CityFile).centrality;
+    if (!(c >= 0 && c <= 1)) throw new CityFormatError(`file centrality ${c} is out of range`);
   }
   const dirs: CityDir[] = new Array(D);
   for (let i = 0; i < D; i++) {
@@ -236,6 +239,7 @@ export function decodeCity(bytes: Uint8Array): City {
       d: v.getFloat32(o + 12, true),
       depth: v.getUint16(o + 16, true),
     };
+    checkBox(dirs[i] as CityDir, "directory");
   }
   const authors: string[] = new Array(A);
   for (let i = 0; i < A; i++) authors[i] = next();
@@ -253,6 +257,17 @@ export function decodeCity(bytes: Uint8Array): City {
   for (let k = 0; k < history.length; k++) history[k] = v.getUint16(L.history + 2 * k, true);
 
   return { flags, generatedAt, repoName, bucketStart, files, dirs, authors, eras, history };
+}
+
+/** Largest coordinate a city may use; real cities fit in ±CITY_SIZE / 2 = ±500. */
+export const MAX_COORDINATE = 100_000;
+
+/** Reject geometry no encoder writes: NaN, infinities, negative sizes, absurd distances. */
+function checkBox(b: { x: number; z: number; w: number; d: number; path: string }, what: string): void {
+  const inRange = (n: number, lo: number) => n >= lo && n <= MAX_COORDINATE; // false for NaN
+  if (!inRange(Math.abs(b.x), 0) || !inRange(Math.abs(b.z), 0) || !inRange(b.w, 0) || !inRange(b.d, 0)) {
+    throw new CityFormatError(`${what} ${JSON.stringify(b.path.slice(0, 80))} has invalid geometry`);
+  }
 }
 
 /** Rank-percentile in [0, 1] (ties share the average rank). */
