@@ -164,6 +164,10 @@ function decodeCity(bytes) {
       authors: v.getUint16(o + 36, true),
       flags: v.getUint16(o + 38, true)
     };
+    checkBox(files[i], "file");
+    const c = files[i].centrality;
+    if (!(c >= 0 && c <= 1))
+      throw new CityFormatError(`file centrality ${c} is out of range`);
   }
   const dirs = new Array(D);
   for (let i = 0; i < D; i++) {
@@ -176,6 +180,7 @@ function decodeCity(bytes) {
       d: v.getFloat32(o + 12, true),
       depth: v.getUint16(o + 16, true)
     };
+    checkBox(dirs[i], "directory");
   }
   const authors = new Array(A);
   for (let i = 0; i < A; i++)
@@ -196,6 +201,13 @@ function decodeCity(bytes) {
   for (let k = 0; k < history.length; k++)
     history[k] = v.getUint16(L.history + 2 * k, true);
   return { flags, generatedAt, repoName, bucketStart, files, dirs, authors, eras, history };
+}
+var MAX_COORDINATE = 1e5;
+function checkBox(b, what) {
+  const inRange = (n, lo) => n >= lo && n <= MAX_COORDINATE;
+  if (!inRange(Math.abs(b.x), 0) || !inRange(Math.abs(b.z), 0) || !inRange(b.w, 0) || !inRange(b.d, 0)) {
+    throw new CityFormatError(`${what} ${JSON.stringify(b.path.slice(0, 80))} has invalid geometry`);
+  }
 }
 function rankPercentile(values) {
   const n = values.length;
@@ -307,6 +319,14 @@ var LENSES = [
     low: "changed recently",
     high: "untouched for longest",
     explain: "Time since the file last visibly changed, relative to the whole history. Old, large files are either rock-solid or forgotten."
+  },
+  {
+    id: "forecast",
+    label: "Forecast",
+    question: "What is likely to catch fire next?",
+    low: "calm ahead",
+    high: "fire expected",
+    explain: "Fix heat projected a few time steps ahead from its recent trend. Files whose fixes are speeding up glow before they burn. The forecast is checked against this repository's own past."
   }
 ];
 var HOT_NOW = 0.25;
@@ -373,7 +393,11 @@ function fileSignals(city) {
     const last = lastChange[i] ?? -1;
     age[i] = B > 1 && last >= 0 ? (B - 1 - last) / (B - 1) : 0;
   });
-  return { risk, bugs, silos, coupling, age, lastChange, heatNow };
+  const forecastLens = new Float32Array(F);
+  for (const p of projectHeat(city, B - 1))
+    if (isCounted(city.files[p.index]))
+      forecastLens[p.index] = p.projected;
+  return { risk, bugs, silos, coupling, age, forecast: forecastLens, lastChange, heatNow };
 }
 var pct = (v) => `${Math.round(v * 100)}%`;
 function gradeFor(score) {
@@ -533,8 +557,94 @@ function findings(city, signals = fileSignals(city)) {
       lens: "age"
     });
   }
+  const fc = forecast(city);
+  if (fc.next.length) {
+    const acc = fc.backtest;
+    const proof = acc && acc.predicted > 0 ? ` On this repository's own past, ${acc.hits} of ${acc.predicted} such predictions came true (${Math.round(acc.precision * 100)}%${acc.lift >= 1.5 ? `, ${acc.lift.toFixed(1)}\xD7 better than picking files at random` : ""}).` : "";
+    out.push({
+      id: "forecast",
+      severity: fc.next.length >= 5 ? "medium" : "low",
+      title: `${fc.next.length} file${fc.next.length === 1 ? " is" : "s are"} likely to catch fire next`,
+      why: `Their bug fixes are speeding up: not burning yet, but the trend points that way.${proof}`,
+      action: "Review these before the next release: add tests around the last fixes and look for a shared cause.",
+      files: fc.next.slice(0, TOP).map((p) => p.index),
+      matches: fc.next.map((p) => p.index),
+      lens: "forecast"
+    });
+  }
   const rank = { high: 0, medium: 1, low: 2 };
   return out.sort((a, b) => rank[a.severity] - rank[b.severity]);
+}
+var FORECAST_AHEAD = 3;
+var FORECAST_WINDOW = 6;
+var heatAt = (city, file, b) => (city.history[(file * city.bucketStart.length + b) * 2 + 1] ?? 0) / 65535;
+function projectHeat(city, end) {
+  const B = city.bucketStart.length;
+  if (B === 0 || end < 0)
+    return [];
+  const start = Math.max(0, end - FORECAST_WINDOW + 1);
+  const n = end - start + 1;
+  const out = [];
+  const mx = (n - 1) / 2;
+  let sxx = 0;
+  for (let k = 0; k < n; k++)
+    sxx += (k - mx) ** 2;
+  for (let i = 0; i < city.files.length; i++) {
+    let sum = 0;
+    for (let b = start; b <= end; b++)
+      sum += heatAt(city, i, b);
+    const now = heatAt(city, i, end);
+    if (sum === 0)
+      continue;
+    const my = sum / n;
+    let sxy = 0;
+    for (let b = start; b <= end; b++)
+      sxy += (b - start - mx) * (heatAt(city, i, b) - my);
+    const slope = sxx > 0 ? sxy / sxx : 0;
+    const projected = clamp01(slope > 0 ? now + slope * FORECAST_AHEAD : now * 0.85 ** FORECAST_AHEAD);
+    out.push({ index: i, now, projected, slope });
+  }
+  return out;
+}
+function likelyFires(city, end) {
+  return projectHeat(city, end).filter((p) => p.now < HOT_NOW && p.projected >= HOT_NOW && p.slope > 0).filter((p) => isCounted(city.files[p.index])).sort((a, b) => b.projected - a.projected || a.index - b.index);
+}
+function forecast(city) {
+  const B = city.bucketStart.length;
+  const next = likelyFires(city, B - 1);
+  let backtest = null;
+  const from = B - 1 - FORECAST_AHEAD;
+  if (from >= FORECAST_WINDOW) {
+    const predicted = new Set(likelyFires(city, from).map((p) => p.index));
+    let actual = 0;
+    let hits = 0;
+    let calm = 0;
+    for (let i = 0; i < city.files.length; i++) {
+      if (!isCounted(city.files[i]))
+        continue;
+      if (heatAt(city, i, from) < HOT_NOW)
+        calm++;
+      let caught = false;
+      for (let b = from + 1; b < B && !caught; b++)
+        caught = heatAt(city, i, b) >= HOT_NOW;
+      if (!caught || heatAt(city, i, from) >= HOT_NOW)
+        continue;
+      actual++;
+      if (predicted.has(i))
+        hits++;
+    }
+    backtest = {
+      from,
+      predicted: predicted.size,
+      hits,
+      actual,
+      precision: predicted.size ? hits / predicted.size : 0,
+      recall: actual ? hits / actual : 0,
+      baseRate: calm ? actual / calm : 0,
+      lift: calm && actual && predicted.size ? hits / predicted.size / (actual / calm) : 0
+    };
+  }
+  return { next, backtest };
 }
 var isoDate = (unix) => new Date(unix * 1e3).toISOString().slice(0, 10);
 var md = (s) => s.replace(/([\\`*_[\]|<>])/g, "\\$1");
