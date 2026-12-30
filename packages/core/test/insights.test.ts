@@ -1,7 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { buildDemoCity } from "../src/demo.js";
 import { type City, type CityFile, FILE_DELETED } from "../src/format.js";
-import { fileSignals, findings, gradeFor, health, isAlive, LENS_IDS, LENSES, renderReport } from "../src/insights.js";
+import {
+  fileSignals,
+  findings,
+  forecast,
+  gradeFor,
+  health,
+  isAlive,
+  LENS_IDS,
+  LENSES,
+  renderReport,
+} from "../src/insights.js";
 
 type Spec = Partial<CityFile> & { path: string; locs: number[]; heats?: number[] };
 
@@ -174,5 +184,44 @@ describe("report", () => {
     expect(h.score).toBeGreaterThan(20);
     expect(h.score).toBeLessThan(95);
     expect(findings(demo).length).toBeGreaterThanOrEqual(4);
+  });
+});
+
+describe("forecast", () => {
+  it("predicts a file whose fixes are speeding up, and not one that is cooling down", () => {
+    const B = 10;
+    const ramp = Array.from({ length: B }, (_, b) => (b < 5 ? 0 : (b - 4) * 0.045)); // 0 … 0.225, rising
+    const cool = Array.from({ length: B }, (_, b) => Math.max(0, 0.24 - b * 0.03)); // falling
+    const c = makeCity([
+      { path: "src/rising.ts", locs: Array(B).fill(300), heats: ramp, churn: 20, fixes: 6 },
+      { path: "src/cooling.ts", locs: Array(B).fill(300), heats: cool, churn: 20, fixes: 6 },
+      { path: "package-lock.json", locs: Array(B).fill(9000), heats: ramp, churn: 90, fixes: 9 },
+    ]);
+    const fc = forecast(c);
+    expect(fc.next.map((p) => p.index)).toEqual([0]);
+    expect(fc.next[0]?.projected).toBeGreaterThanOrEqual(0.25);
+    expect(fileSignals(c).forecast[1]).toBeLessThan(0.25);
+    expect(fileSignals(c).forecast[2]).toBe(0); // noise is never forecast
+    const f = findings(c).find((x) => x.id === "forecast");
+    expect(f?.files).toEqual([0]);
+    expect(f?.lens).toBe("forecast");
+  });
+
+  it("scores itself against the past and stays within 0..1", () => {
+    const fc = forecast(buildDemoCity());
+    expect(fc.backtest).not.toBeNull();
+    const b = fc.backtest;
+    if (!b) return;
+    expect(b.hits).toBeLessThanOrEqual(b.predicted);
+    expect(b.hits).toBeLessThanOrEqual(b.actual);
+    for (const v of [b.precision, b.recall]) expect(v >= 0 && v <= 1).toBe(true);
+    expect(b.baseRate >= 0 && b.baseRate <= 1).toBe(true);
+    expect(b.lift).toBeGreaterThanOrEqual(0);
+    if (b.baseRate > 0 && b.predicted > 0) expect(b.lift).toBeCloseTo(b.precision / b.baseRate, 9);
+  });
+
+  it("has no backtest on a short history", () => {
+    const c = makeCity([{ path: "a.ts", locs: [1, 2, 3], churn: 3 }]);
+    expect(forecast(c).backtest).toBeNull();
   });
 });

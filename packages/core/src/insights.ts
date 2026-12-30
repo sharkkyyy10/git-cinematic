@@ -13,7 +13,7 @@ import {
   rankPercentile,
 } from "./format.js";
 
-export const LENS_IDS = ["risk", "bugs", "silos", "coupling", "age"] as const;
+export const LENS_IDS = ["risk", "bugs", "silos", "coupling", "age", "forecast"] as const;
 export type LensId = (typeof LENS_IDS)[number];
 
 export interface LensInfo {
@@ -70,6 +70,15 @@ export const LENSES: readonly LensInfo[] = [
     high: "untouched for longest",
     explain:
       "Time since the file last visibly changed, relative to the whole history. Old, large files are either rock-solid or forgotten.",
+  },
+  {
+    id: "forecast",
+    label: "Forecast",
+    question: "What is likely to catch fire next?",
+    low: "calm ahead",
+    high: "fire expected",
+    explain:
+      "Fix heat projected a few time steps ahead from its recent trend. Files whose fixes are speeding up glow before they burn. The forecast is checked against this repository's own past.",
   },
 ];
 
@@ -148,7 +157,10 @@ export function fileSignals(city: City): Signals {
     age[i] = B > 1 && last >= 0 ? (B - 1 - last) / (B - 1) : 0;
   });
 
-  return { risk, bugs, silos, coupling, age, lastChange, heatNow };
+  const forecastLens = new Float32Array(F);
+  for (const p of projectHeat(city, B - 1))
+    if (isCounted(city.files[p.index] as CityFile)) forecastLens[p.index] = p.projected;
+  return { risk, bugs, silos, coupling, age, forecast: forecastLens, lastChange, heatNow };
 }
 
 // ---- health ------------------------------------------------------------------------------------
@@ -228,7 +240,7 @@ export function health(city: City, signals = fileSignals(city)): Health {
 // ---- findings ----------------------------------------------------------------------------------
 
 export interface Finding {
-  id: "hotspots" | "bugs" | "silos" | "coupling" | "dormant" | "fire" | "solo";
+  id: "hotspots" | "bugs" | "silos" | "coupling" | "dormant" | "fire" | "solo" | "forecast";
   severity: "high" | "medium" | "low";
   title: string;
   why: string;
@@ -362,8 +374,134 @@ export function findings(city: City, signals = fileSignals(city)): Finding[] {
     });
   }
 
+  const fc = forecast(city);
+  if (fc.next.length) {
+    const acc = fc.backtest;
+    const proof =
+      acc && acc.predicted > 0
+        ? ` On this repository's own past, ${acc.hits} of ${acc.predicted} such predictions came true (${Math.round(acc.precision * 100)}%${acc.lift >= 1.5 ? `, ${acc.lift.toFixed(1)}× better than picking files at random` : ""}).`
+        : "";
+    out.push({
+      id: "forecast",
+      severity: fc.next.length >= 5 ? "medium" : "low",
+      title: `${fc.next.length} file${fc.next.length === 1 ? " is" : "s are"} likely to catch fire next`,
+      why: `Their bug fixes are speeding up: not burning yet, but the trend points that way.${proof}`,
+      action: "Review these before the next release: add tests around the last fixes and look for a shared cause.",
+      files: fc.next.slice(0, TOP).map((p) => p.index),
+      matches: fc.next.map((p) => p.index),
+      lens: "forecast",
+    });
+  }
+
   const rank = { high: 0, medium: 1, low: 2 };
   return out.sort((a, b) => rank[a.severity] - rank[b.severity]);
+}
+
+// ---- forecast ----------------------------------------------------------------------------------
+
+/** How many time steps ahead the forecast looks, and how many it learns the trend from. */
+export const FORECAST_AHEAD = 3;
+export const FORECAST_WINDOW = 6;
+
+export interface Projection {
+  index: number;
+  /** Heat at the forecast's starting point, 0..1. */
+  now: number;
+  /** Heat expected FORECAST_AHEAD steps later, 0..1. */
+  projected: number;
+  /** Least-squares slope of heat per step over the window. */
+  slope: number;
+}
+
+export interface Backtest {
+  /** Bucket the past forecast was made from. */
+  from: number;
+  predicted: number;
+  hits: number;
+  /** Files that did catch fire, predicted or not. */
+  actual: number;
+  precision: number;
+  recall: number;
+  /** Share of calm files that caught fire anyway: what picking at random would score. */
+  baseRate: number;
+  /** precision / baseRate: how many times better than chance. 0 when it cannot be measured. */
+  lift: number;
+}
+
+export interface Forecast {
+  /** Files not on fire now that are projected to be, most likely first. */
+  next: Projection[];
+  /** The same forecast made FORECAST_AHEAD steps ago, scored against what happened. Null for short histories. */
+  backtest: Backtest | null;
+}
+
+const heatAt = (city: City, file: number, b: number) =>
+  (city.history[(file * city.bucketStart.length + b) * 2 + 1] ?? 0) / 65535;
+
+/** Project every file's heat FORECAST_AHEAD steps past bucket `end`, from the trend over the window before it. */
+export function projectHeat(city: City, end: number): Projection[] {
+  const B = city.bucketStart.length;
+  if (B === 0 || end < 0) return [];
+  const start = Math.max(0, end - FORECAST_WINDOW + 1);
+  const n = end - start + 1;
+  const out: Projection[] = [];
+  const mx = (n - 1) / 2;
+  let sxx = 0;
+  for (let k = 0; k < n; k++) sxx += (k - mx) ** 2;
+  for (let i = 0; i < city.files.length; i++) {
+    let sum = 0;
+    for (let b = start; b <= end; b++) sum += heatAt(city, i, b);
+    const now = heatAt(city, i, end);
+    if (sum === 0) continue;
+    const my = sum / n;
+    let sxy = 0;
+    for (let b = start; b <= end; b++) sxy += (b - start - mx) * (heatAt(city, i, b) - my);
+    const slope = sxx > 0 ? sxy / sxx : 0;
+    // Heat cools by itself, so only a rising trend carries forward; a falling one just decays.
+    const projected = clamp01(slope > 0 ? now + slope * FORECAST_AHEAD : now * 0.85 ** FORECAST_AHEAD);
+    out.push({ index: i, now, projected, slope });
+  }
+  return out;
+}
+
+function likelyFires(city: City, end: number): Projection[] {
+  return projectHeat(city, end)
+    .filter((p) => p.now < HOT_NOW && p.projected >= HOT_NOW && p.slope > 0)
+    .filter((p) => isCounted(city.files[p.index] as CityFile))
+    .sort((a, b) => b.projected - a.projected || a.index - b.index);
+}
+
+export function forecast(city: City): Forecast {
+  const B = city.bucketStart.length;
+  const next = likelyFires(city, B - 1);
+  let backtest: Backtest | null = null;
+  const from = B - 1 - FORECAST_AHEAD;
+  if (from >= FORECAST_WINDOW) {
+    const predicted = new Set(likelyFires(city, from).map((p) => p.index));
+    let actual = 0;
+    let hits = 0;
+    let calm = 0;
+    for (let i = 0; i < city.files.length; i++) {
+      if (!isCounted(city.files[i] as CityFile)) continue;
+      if (heatAt(city, i, from) < HOT_NOW) calm++;
+      let caught = false;
+      for (let b = from + 1; b < B && !caught; b++) caught = heatAt(city, i, b) >= HOT_NOW;
+      if (!caught || heatAt(city, i, from) >= HOT_NOW) continue;
+      actual++;
+      if (predicted.has(i)) hits++;
+    }
+    backtest = {
+      from,
+      predicted: predicted.size,
+      hits,
+      actual,
+      precision: predicted.size ? hits / predicted.size : 0,
+      recall: actual ? hits / actual : 0,
+      baseRate: calm ? actual / calm : 0,
+      lift: calm && actual && predicted.size ? hits / predicted.size / (actual / calm) : 0,
+    };
+  }
+  return { next, backtest };
 }
 
 // ---- report ------------------------------------------------------------------------------------

@@ -16,6 +16,7 @@ const FLAG_NAMES: Record<Finding["id"], string> = {
   coupling: "Change magnet",
   dormant: "Dormant giant",
   solo: "Single author",
+  forecast: "Fire forecast",
 };
 
 const FLY_KEYS = new Set(["w", "a", "s", "d", "q", "e"]);
