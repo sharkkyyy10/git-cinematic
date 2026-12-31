@@ -2186,13 +2186,23 @@ function serveFile(req, res, file, cache) {
     res.end();
     return;
   }
-  createReadStream(file).pipe(res);
+  const stream = createReadStream(file);
+  stream.on("error", () => res.destroy());
+  stream.pipe(res);
+}
+var LOCAL_HOST = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i;
+function isLocalHost(host) {
+  return host !== void 0 && LOCAL_HOST.test(host);
 }
 function createViewServer(opts) {
   const root = resolve5(opts.viewerDir);
   return createServer((req, res) => {
     if (req.method !== "GET" && req.method !== "HEAD") {
       send(res, 405, "method not allowed");
+      return;
+    }
+    if (!isLocalHost(req.headers.host)) {
+      send(res, 421, "misdirected request");
       return;
     }
     let pathname;
