@@ -125,7 +125,12 @@ switch (cmd) {
       bindings: [{ type: "assets", name: "ASSETS" }],
       assets: {
         jwt,
-        config: { html_handling: "auto-trailing-slash", not_found_handling: "single-page-application" },
+        config: {
+          html_handling: "auto-trailing-slash",
+          not_found_handling: "single-page-application",
+          // Send every request through worker/index.js so its security headers reach the assets too.
+          run_worker_first: true,
+        },
       },
     };
     writeFileSync(out, JSON.stringify(meta));
