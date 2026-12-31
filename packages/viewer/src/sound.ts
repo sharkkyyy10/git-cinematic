@@ -68,6 +68,9 @@ export function composeScore(city: City): Note[] {
   return notes;
 }
 
+/** Steps the timeline may jump in one frame and still count as playing forward. */
+const MAX_SKIP = 4;
+
 export const midiToHz = (m: number) => 440 * 2 ** ((m - 69) / 12);
 
 /** Plays the score in step with the timeline. Audio starts only after a click (browser autoplay rules). */
@@ -145,8 +148,9 @@ export class Sonifier {
     if (!this.on || !tl || !this.ctx) return;
     const b = Math.floor(tl.time + 1e-6);
     if (b === this.last) return;
-    // Only play while moving forward one step at a time; scrubbing and jumps stay silent.
-    const forward = b === this.last + 1;
+    // Play while moving forward; scrubbing and jumps stay silent. A slow frame or a fast speed can skip
+    // a step or two, and Play restarts from 0, so both still sound instead of going quiet.
+    const forward = (b > this.last && b - this.last <= MAX_SKIP) || (b === 0 && this.last === tl.last);
     this.last = b;
     if (forward && tl.playing) this.play(this.score[b]);
   }
