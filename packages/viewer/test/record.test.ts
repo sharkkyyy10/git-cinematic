@@ -74,6 +74,17 @@ describe("Recorder", () => {
     expect(() => new Recorder(canvas(), { MediaRecorder: undefined, download: vi.fn() })).toThrow(/not supported/);
   });
 
+  it("stops the canvas capture when the recording ends", async () => {
+    const { FakeRecorder } = mockMediaRecorder(["video/webm"]);
+    const video = { stop: vi.fn() };
+    const stream = { getVideoTracks: () => [video] } as unknown as MediaStream;
+    const rec = new Recorder({ captureStream: () => stream }, { MediaRecorder: FakeRecorder, download: vi.fn() });
+    rec.start();
+    expect(video.stop).not.toHaveBeenCalled();
+    await rec.stop();
+    expect(video.stop).toHaveBeenCalledOnce();
+  });
+
   it("names files after the repository", () => {
     expect(recordingName("git-cinematic")).toBe("git-cinematic-git-cinematic.webm");
     expect(recordingName("///")).toBe("git-cinematic-city.webm");

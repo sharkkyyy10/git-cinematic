@@ -41,6 +41,8 @@ export class Recorder {
   private recorder: MediaRecorderLike | null = null;
   private chunks: Blob[] = [];
   private done: Promise<Blob> | null = null;
+  /** The canvas capture tracks of the current recording; stopped when it ends so capture stops too. */
+  private videoTracks: MediaStreamTrack[] = [];
   readonly mimeType: string;
 
   constructor(
@@ -63,6 +65,7 @@ export class Recorder {
     if (this.recorder) return;
     const Ctor = this.env.MediaRecorder as MediaRecorderCtor;
     const stream = this.canvas.captureStream(60);
+    this.videoTracks = stream.getVideoTracks?.() ?? [];
     const audio = this.env.audio?.()?.getAudioTracks() ?? [];
     const audioMime = audio.length ? pickMimeType(Ctor, true) : null;
     if (audioMime) for (const track of audio) stream.addTrack(track);
@@ -85,8 +88,16 @@ export class Recorder {
     const done = this.done;
     if (!rec || !done) throw new Error("Not recording");
     this.recorder = null;
-    if (rec.state !== "inactive") rec.stop();
-    const blob = await done;
+    let blob: Blob;
+    try {
+      if (rec.state !== "inactive") rec.stop();
+      blob = await done;
+    } finally {
+      // Without this the canvas keeps being captured after every recording. The audio tracks belong
+      // to the sound engine and stay alive for the next recording.
+      for (const t of this.videoTracks) t.stop();
+      this.videoTracks = [];
+    }
     if (blob.size === 0) throw new Error("The recording is empty");
     return blob;
   }
