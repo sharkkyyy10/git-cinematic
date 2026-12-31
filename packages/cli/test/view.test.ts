@@ -4,7 +4,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { CITY_ROUTE, startViewServer, viewCommand } from "../src/view.js";
+import { CITY_ROUTE, isLocalHost, startViewServer, viewCommand } from "../src/view.js";
 
 const dir = mkdtempSync(join(tmpdir(), "gc-view-"));
 const viewer = join(dir, "viewer");
@@ -40,6 +40,25 @@ describe("view server", () => {
     const bin = await fetch(new URL(CITY_ROUTE, base));
     expect(bin.status).toBe(200);
     expect(new Uint8Array(await bin.arrayBuffer())).toEqual(new Uint8Array([0x1f, 0x8b, 1, 2, 3]));
+  });
+
+  it("only answers requests addressed to loopback (no DNS rebinding)", async () => {
+    const port = new URL(base).port;
+    const withHost = (host: string) =>
+      new Promise<number>((resolve, reject) => {
+        const req = request({ host: "127.0.0.1", port, path: CITY_ROUTE, headers: { host } }, (res) => {
+          res.resume();
+          resolve(res.statusCode ?? 0);
+        });
+        req.on("error", reject);
+        req.end();
+      });
+    expect(await withHost("evil.example:80")).toBe(421);
+    expect(await withHost(`localhost:${port}`)).toBe(200);
+    expect(isLocalHost("127.0.0.1:4173")).toBe(true);
+    expect(isLocalHost("[::1]:4173")).toBe(true);
+    expect(isLocalHost("127.0.0.1.evil.example")).toBe(false);
+    expect(isLocalHost(undefined)).toBe(false);
   });
 
   it("falls back to the app for client routes but not for missing assets", async () => {

@@ -58,7 +58,17 @@ function serveFile(req: IncomingMessage, res: ServerResponse, file: string, cach
     res.end();
     return;
   }
-  createReadStream(file).pipe(res);
+  const stream = createReadStream(file);
+  // A file that vanishes or cannot be read mid-response must not crash the server.
+  stream.on("error", () => res.destroy());
+  stream.pipe(res);
+}
+
+/** Loopback names the viewer is reached by. Anything else is a DNS-rebinding attempt. */
+const LOCAL_HOST = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i;
+
+export function isLocalHost(host: string | undefined): boolean {
+  return host !== undefined && LOCAL_HOST.test(host);
 }
 
 export function createViewServer(opts: Pick<ServeOptions, "cityPath" | "viewerDir">): Server {
@@ -66,6 +76,12 @@ export function createViewServer(opts: Pick<ServeOptions, "cityPath" | "viewerDi
   return createServer((req, res) => {
     if (req.method !== "GET" && req.method !== "HEAD") {
       send(res, 405, "method not allowed");
+      return;
+    }
+    // Binding to 127.0.0.1 is not enough: a web page can point its own domain at 127.0.0.1 and then
+    // read the city (file paths, authors) from this server. Only answer requests addressed to loopback.
+    if (!isLocalHost(req.headers.host)) {
+      send(res, 421, "misdirected request");
       return;
     }
     let pathname: string;
